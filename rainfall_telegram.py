@@ -17,55 +17,71 @@ COORDS = {
     "Chennur": (14.56292, 78.80166),
 }
 
-def get_apwrims_for(name, url):
+def get_apwrims_for(name, url, target_date):
+    # target_date like "28 Nov 2026"
     with sync_playwright() as p:
         browser = p.chromium.launch(headless=True)
         page = browser.new_page()
         try:
             page.goto(url, timeout=60000)
-            # Table load avvadaniki 30 sec wait + scroll
             for i in range(6):
                 page.wait_for_timeout(5000)
                 page.mouse.wheel(0, 800)
-                text = page.inner_text("body")
-                if "Latest" in text and "Nov" in text:
+                if "No Data to Display" in page.inner_text("body"):
+                    return "NO_DATA"
+                # Table rows unnaya chudu
+                rows = page.locator("table tr").all()
+                if len(rows) > 2:
                     break
-            text = page.inner_text("body")
-            print(f"--- {name} PAGE TEXT START ---")
-            print(text[:8000])
-            print(f"--- {name} PAGE TEXT END ---")
-            if "No Data to Display" in text:
-                return "NO_DATA"
-            # Table lo date + value ni vetuku - 28 Nov 2026 lanti pattern
-            rows = re.findall(r"(\d{1,2}\s+Nov\s+2026)\s*\n?\s*([\d\.]+)", text)
-            print(f"{name} Found rows: {rows}")
-            if rows:
-                return rows[0]
-            # Backup: Nov 28 ... 0 laaga unte
-            rows2 = re.findall(r"Nov\s+28.*?([\d\.]+)", text)
-            print(f"{name} Backup rows: {rows2}")
-            if rows2:
-                return ("28 Nov 2026", rows2[0])
+            
+            # Table ni row by row chaduvu
+            rows = page.locator("table tr").all()
+            print(f"{name} total table rows: {len(rows)}")
+            for row in rows:
+                cells = row.locator("td").all_inner_texts()
+                if not cells:
+                    continue
+                # cells example: ['28 Nov 2026', '0', '0', ...] or ['28 Nov 2026', '0 mm']
+                row_text = " | ".join(cells)
+                print(f"{name} ROW: {row_text}")
+                # Ee row lo target date undha?
+                if target_date in row_text or target_date.replace(" 2026","") in row_text:
+                    # First cell = date, second cell = rainfall - Year ni kakunda
+                    # Cells lo numbers vetuku, kani 2026 ni skip chey
+                    for c in cells[1:]:
+                        c = c.strip()
+                        # 0, 0.0, 12.5 lanti values matrame - 2026 kadhu
+                        if re.match(r"^\d+(\.\d+)?$", c) and c != "2026":
+                            return (target_date, c)
+                    # Cells lo date + value kalisi unte
+                    # Ex: "28 Nov 2026 0" -> last number teesuko
+                    nums = re.findall(r"\b\d+(\.\d+)?\b", row_text)
+                    # nums lo 28, 2026 ni thesey
+                    vals = [n for n in nums if n not in ["28", "2026", "27"]]
+                    if vals:
+                        return (target_date, vals[-1])
+            return None
         except Exception as e:
             print(f"{name} Error: {e}")
         finally:
             browser.close()
     return None
 
-def get_openmeteo(lat, lon):
+def get_openmeteo(lat, lon, target):
     try:
-        yesterday = (datetime.now() - timedelta(days=1)).strftime("%Y-%m-%d")
-        url = f"https://api.open-meteo.com/v1/forecast?latitude={lat}&longitude={lon}&daily=precipitation_sum&timezone=Asia%2FKolkata&start_date={yesterday}&end_date={yesterday}"
+        url = f"https://api.open-meteo.com/v1/forecast?latitude={lat}&longitude={lon}&daily=precipitation_sum&timezone=Asia%2FKolkata&start_date={target}&end_date={target}"
         r = requests.get(url, timeout=20).json()
         return r['daily']['precipitation_sum'][0]
     except:
         return None
 
 def main():
-    date_str = (datetime.now() - timedelta(days=1)).strftime("%d %b %Y")
-    msg = f"🌧️ Daily Rainfall Report - Kadapa\n📅 {date_str}\n\n"
+    yesterday = datetime.now() - timedelta(days=1)
+    target_date = yesterday.strftime("%d %b %Y")  # 27 Nov 2026
+    target_api = yesterday.strftime("%Y-%m-%d")
+    msg = f"🌧️ Daily Rainfall Report - Kadapa\n📅 {target_date}\n\n"
     for name, url in SENSORS.items():
-        data = get_apwrims_for(name, url)
+        data = get_apwrims_for(name, url, target_date)
         if data == "NO_DATA":
             ap_str = "No Data - Sensor Offline"
         elif data:
@@ -73,7 +89,7 @@ def main():
         else:
             ap_str = "N/A"
         lat, lon = COORDS[name]
-        om = get_openmeteo(lat, lon)
+        om = get_openmeteo(lat, lon, target_api)
         msg += f"{name}:\n  APWRIMS: {ap_str}\n  Open-Meteo: {om} mm\n"
     print(msg)
     requests.post(f"https://api.telegram.org/bot{TOKEN}/sendMessage", data={"chat_id": CHAT_ID, "text": msg})
