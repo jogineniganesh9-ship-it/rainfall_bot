@@ -14,26 +14,40 @@ SENSORS = {
 COORDS = {
     "Vallur": (14.56998, 78.71224),
     "Pendlimarri": (14.44293, 78.63903),
-    "Chennur": (14.56292, 78.80166), # Screenshot nunchi correct
+    "Chennur": (14.56292, 78.80166),
 }
 
-def get_apwrims_for(url):
+def get_apwrims_for(name, url):
     with sync_playwright() as p:
         browser = p.chromium.launch(headless=True)
         page = browser.new_page()
         try:
             page.goto(url, timeout=60000)
-            page.wait_for_timeout(10000)
+            # Table load avvadaniki 30 sec wait + scroll
+            for i in range(6):
+                page.wait_for_timeout(5000)
+                page.mouse.wheel(0, 800)
+                text = page.inner_text("body")
+                if "Latest" in text and "Nov" in text:
+                    break
             text = page.inner_text("body")
-            if "No Data to Display" in text or "No Data To Display" in text:
-                print("No Data for this sensor")
+            print(f"--- {name} PAGE TEXT START ---")
+            print(text[:8000])
+            print(f"--- {name} PAGE TEXT END ---")
+            if "No Data to Display" in text:
                 return "NO_DATA"
-            rows = re.findall(r"(\d{1,2}\s+(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)\s+\d{4})\s+([\d\.]+)", text)
-            print(f"Found rows: {rows}")
+            # Table lo date + value ni vetuku - 28 Nov 2026 lanti pattern
+            rows = re.findall(r"(\d{1,2}\s+Nov\s+2026)\s*\n?\s*([\d\.]+)", text)
+            print(f"{name} Found rows: {rows}")
             if rows:
                 return rows[0]
+            # Backup: Nov 28 ... 0 laaga unte
+            rows2 = re.findall(r"Nov\s+28.*?([\d\.]+)", text)
+            print(f"{name} Backup rows: {rows2}")
+            if rows2:
+                return ("28 Nov 2026", rows2[0])
         except Exception as e:
-            print(f"Error: {e}")
+            print(f"{name} Error: {e}")
         finally:
             browser.close()
     return None
@@ -51,7 +65,7 @@ def main():
     date_str = (datetime.now() - timedelta(days=1)).strftime("%d %b %Y")
     msg = f"🌧️ Daily Rainfall Report - Kadapa\n📅 {date_str}\n\n"
     for name, url in SENSORS.items():
-        data = get_apwrims_for(url)
+        data = get_apwrims_for(name, url)
         if data == "NO_DATA":
             ap_str = "No Data - Sensor Offline"
         elif data:
